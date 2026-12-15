@@ -1,5 +1,5 @@
 import supabase from "../config/supabaseClient.js";
-import { queryOne, update } from "../config/database.js";
+import { queryOne, supabase as databaseSupabase, update } from "../config/database.js";
 
 // Extract all owner emails from created_by regardless of storage format:
 // - plain string: "email@..."
@@ -133,11 +133,22 @@ export const getUserInfo = () => {
 
       let user = await queryOne('users', { where: { auth_uuid: req.userId } });
 
-      // Fallback: look up by email and backfill auth_uuid (handles accounts where UUID drifted)
+      // Fallback: match email case-insensitively and repair auth_uuid for legacy accounts.
       if (!user && req.user?.email) {
-        user = await queryOne('users', { where: { email: req.user.email } });
+        const emailPattern = req.user.email.replace(/[\\%_]/g, "\\$&");
+        const { data: emailUser, error } = await databaseSupabase
+          .from('users')
+          .select('*')
+          .ilike('email', emailPattern)
+          .maybeSingle();
+
+        if (error) {
+          throw error;
+        }
+
+        user = emailUser;
         if (user) {
-          await update('users', { auth_uuid: req.userId }, { email: req.user.email });
+          await update('users', { auth_uuid: req.userId }, { email: user.email });
           user.auth_uuid = req.userId;
         }
       }
