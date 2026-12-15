@@ -1650,6 +1650,13 @@ function MasterAdminPageInner() {
               </button>
             );
           })}
+          <Link
+            href="/masteradmin/retention"
+            className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-600 transition-all hover:bg-slate-50 hover:text-slate-900"
+          >
+            <LineChart className="h-4 w-4 text-slate-400" />
+            <span>Retention Analytics</span>
+          </Link>
         </nav>
 
         {/* Management section */}
