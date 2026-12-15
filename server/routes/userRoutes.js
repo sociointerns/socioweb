@@ -199,7 +199,9 @@ router.get("/:email", authenticateUser, getUserInfo(), async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const user = await queryOne("users", { where: { email } });
+    const user = isSelf
+      ? requester
+      : await queryOne("users", { where: { email } });
     
     if (!user) {
       return res.status(404).json({ error: "User not found" });

@@ -107,13 +107,27 @@ export async function middleware(req: NextRequest) {
       return redirect("/error");
     }
 
-    const { data: userData, error } = await supabase
+    let { data: userData, error } = await supabase
       .from("users")
       .select("is_organiser, is_masteradmin, is_hod, is_dean, is_cfo, is_campus_director, campus, is_accounts_office, is_venue_manager, is_it_support, is_stalls, is_support, register_number, caters")
-      .eq("email", user.email)
-      .single();
+      .eq("auth_uuid", user.id)
+      .maybeSingle();
+
+    if (!userData && user.email) {
+      const emailPattern = user.email.replace(/[\\%_]/g, "\\$&");
+      const emailLookup = await supabase
+        .from("users")
+        .select("is_organiser, is_masteradmin, is_hod, is_dean, is_cfo, is_campus_director, campus, is_accounts_office, is_venue_manager, is_it_support, is_stalls, is_support, register_number, caters")
+        .ilike("email", emailPattern)
+        .maybeSingle();
+      userData = emailLookup.data;
+      error = emailLookup.error;
+    }
 
     if (error || !userData) {
+      if (error) {
+        console.error("Failed to load role data for authenticated user:", error.message);
+      }
       return redirect("/error");
     }
 
