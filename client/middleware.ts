@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/api\/?$/, "");
 const publicPaths = ["/", "/auth/callback", "/error", "/about", "/auth", "/events", "/event/*", "/fests", "/fest/*", "/clubs", "/club/*", "/Discover", "/contact", "/faq", "/privacy", "/terms", "/cookies", "/pricing", "/solutions", "/support", "/support/*", "/about/*", "/app-download", "/pitch"];
 
 export async function middleware(req: NextRequest) {
@@ -122,6 +123,34 @@ export async function middleware(req: NextRequest) {
         .maybeSingle();
       userData = emailLookup.data;
       error = emailLookup.error;
+    }
+
+    if (!userData && API_URL) {
+      try {
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
+
+        if (sessionError) {
+          console.error("Failed to read authenticated session for role lookup:", sessionError.message);
+        } else if (session?.access_token) {
+          const profileResponse = await fetch(`${API_URL}/api/users/me`, {
+            headers: { Authorization: `Bearer ${session.access_token}` },
+            cache: "no-store",
+          });
+
+          if (profileResponse.ok) {
+            const profilePayload = await profileResponse.json();
+            userData = profilePayload.user;
+            error = null;
+          } else {
+            console.error("Authenticated profile lookup failed:", profileResponse.status);
+          }
+        }
+      } catch (profileError) {
+        console.error("Failed to resolve role data through the authenticated profile API:", profileError);
+      }
     }
 
     if (error || !userData) {
