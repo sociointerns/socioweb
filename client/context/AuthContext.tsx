@@ -211,52 +211,55 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (event === "INITIAL_SESSION") {
         setSession(newSession);
         persistSession(newSession);
-        if (newSession?.user?.email) {
-          void fetchUserData(newSession.user.email, newSession.access_token);
-        } else {
+        if (!newSession?.user?.email) {
           setUserData(null);
+          setIsLoading(false);
         }
-        setIsLoading(false);
         return;
       }
 
       if (event === "SIGNED_IN" && newSession) {
-        // Resolve auth state immediately and load profile details in background.
         setSession(newSession);
         persistSession(newSession);
-        setIsLoading(false);
+        setIsLoading(true);
 
         const orgType = getOrganizationType(newSession.user?.email);
 
         void (async () => {
-          await createOrUpdateUser(newSession.user, newSession.access_token);
+          try {
+            await createOrUpdateUser(newSession.user, newSession.access_token);
 
-          let fetchedUser = await fetchUserData(newSession.user.email!, newSession.access_token);
-          if (!fetchedUser) {
-            await new Promise((resolve) => setTimeout(resolve, 150));
-            fetchedUser = await fetchUserData(newSession.user.email!, newSession.access_token);
-          }
-
-          if (
-            orgType === 'outsider' &&
-            fetchedUser?.visitor_id &&
-            !fetchedUser?.outsider_name_edit_used
-          ) {
-            setOutsiderVisitorId(fetchedUser.visitor_id);
-            const hasSeenWarning = localStorage.getItem(`outsider_warning_${newSession.user.id}`);
-            if (!hasSeenWarning) {
-              setShowOutsiderWarning(true);
-              localStorage.setItem(`outsider_warning_${newSession.user.id}`, 'true');
+            let fetchedUser = await fetchUserData(newSession.user.email!, newSession.access_token);
+            if (!fetchedUser) {
+              await new Promise((resolve) => setTimeout(resolve, 150));
+              fetchedUser = await fetchUserData(newSession.user.email!, newSession.access_token);
             }
-          }
 
-          if (
-            orgType === 'christ_member' &&
-            fetchedUser &&
-            !fetchedUser.campus &&
-            !isCampusDismissedRecently()
-          ) {
-            setShowCampusModal(true);
+            if (
+              orgType === 'outsider' &&
+              fetchedUser?.visitor_id &&
+              !fetchedUser?.outsider_name_edit_used
+            ) {
+              setOutsiderVisitorId(fetchedUser.visitor_id);
+              const hasSeenWarning = localStorage.getItem(`outsider_warning_${newSession.user.id}`);
+              if (!hasSeenWarning) {
+                setShowOutsiderWarning(true);
+                localStorage.setItem(`outsider_warning_${newSession.user.id}`, 'true');
+              }
+            }
+
+            if (
+              orgType === 'christ_member' &&
+              fetchedUser &&
+              !fetchedUser.campus &&
+              !isCampusDismissedRecently()
+            ) {
+              setShowCampusModal(true);
+            }
+          } catch (error) {
+            console.error("Error loading user profile after sign-in:", error);
+          } finally {
+            setIsLoading(false);
           }
         })();
       } else if (event === "SIGNED_OUT") {
@@ -365,8 +368,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const timeoutId = setTimeout(() => controller.abort(), 8000);
 
     try {
-      const response = await fetch(`${API_URL}/api/users/${encodeURIComponent(email)}`, {
+      const response = await fetch(`${API_URL}/api/users/me`, {
         signal: controller.signal,
+        cache: "no-store",
         headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
       });
       clearTimeout(timeoutId);
@@ -459,9 +463,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (newSession) {
               setSession(newSession);
               persistSession(newSession);
-              void fetchUserData(newSession.user.email!, newSession.access_token);
+            } else {
+              setIsLoading(false);
             }
-            setIsLoading(false);
           }).catch(() => {
             setIsLoading(false);
           });
