@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useLayoutEffect, useState, useMemo } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState, useMemo, useCallback, useRef } from "react";
 import { createBrowserClient } from "@supabase/ssr";
 import { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
 import CampusDetectionModal, { isCampusDismissedRecently } from "../app/_components/CampusDetectionModal";
@@ -69,6 +69,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isSavingOutsiderName, setIsSavingOutsiderName] = useState(false);
   const [outsiderNameError, setOutsiderNameError] = useState<string | null>(null);
   const [showCampusModal, setShowCampusModal] = useState(false);
+  const profileRequests = useRef(new Map<string, Promise<UserData | null>>());
 
   const getFriendlyOutsiderNameError = (rawError?: string | null) => {
     const normalized = String(rawError || "").trim().toLowerCase();
@@ -105,13 +106,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const persistUserData = (user: UserData | null) => {
+  const persistUserData = useCallback((user: UserData | null) => {
     if (user) {
       localStorage.setItem('socio_user_data', JSON.stringify(user));
     } else {
       localStorage.removeItem('socio_user_data');
     }
-  };
+  }, []);
 
   // Restore session + userData from localStorage synchronously before paint so
   // returning users see the correct navbar state on the very first frame.
@@ -211,7 +212,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (event === "INITIAL_SESSION") {
         setSession(newSession);
         persistSession(newSession);
-        if (!newSession?.user?.email) {
+        if (newSession?.user?.email) {
+          setIsLoading(true);
+          void fetchUserData(newSession.user.email, newSession.access_token).finally(() => {
+            setIsLoading(false);
+          });
+        } else {
           setUserData(null);
           setIsLoading(false);
         }
@@ -358,43 +364,80 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const fetchUserData = async (email: string, accessToken?: string) => {
+  const fetchUserData = useCallback(async (email: string, accessToken?: string) => {
     if (!email) {
       setUserData(null);
       return null;
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const requestKey = `${email.toLowerCase()}:${accessToken || ""}`;
+    const pendingRequest = profileRequests.current.get(requestKey);
+    if (pendingRequest) return pendingRequest;
 
-    try {
-      const response = await fetch(`${API_URL}/api/users/me`, {
-        signal: controller.signal,
-        cache: "no-store",
-        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
-      });
-      clearTimeout(timeoutId);
+    const request = (async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
 
-      if (!response.ok) {
-        if (response.status === 404) {
-          console.warn(`User not found for ${email}.`);
-          setUserData(null);
-          persistUserData(null);
+      try {
+        const response = await fetch(`${API_URL}/api/users/me`, {
+          signal: controller.signal,
+          cache: "no-store",
+          headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+        });
+        clearTimeout(timeoutId);
+
+        if (!response.ok) {
+          if (response.status === 404) {
+            console.warn(`User not found for ${email}.`);
+            setUserData(null);
+            persistUserData(null);
+          }
+          return null;
         }
+        const data = await response.json();
+        const user = { ...data.user, is_support: Boolean(data.user?.is_support) };
+        setUserData(user);
+        persistUserData(user);
+        return user;
+      } catch (error) {
+        clearTimeout(timeoutId);
+        console.error("Error fetching user data:", error);
+        // Preserve cached userData on network errors — don't wipe the session
         return null;
       }
-      const data = await response.json();
-      const user = { ...data.user, is_support: Boolean(data.user?.is_support) };
-      setUserData(user);
-      persistUserData(user);
-      return user;
-    } catch (error) {
-      clearTimeout(timeoutId);
-      console.error("Error fetching user data:", error);
-      // Preserve cached userData on network errors — don't wipe the session
-      return null;
+    })();
+
+    profileRequests.current.set(requestKey, request);
+    try {
+      return await request;
+    } finally {
+      if (profileRequests.current.get(requestKey) === request) {
+        profileRequests.current.delete(requestKey);
+      }
     }
-  };
+  }, [persistUserData]);
+
+  useEffect(() => {
+    const email = session?.user?.email;
+    const accessToken = session?.access_token;
+    if (!email || !accessToken) return;
+
+    let refreshInFlight = false;
+    const refreshProfile = () => {
+      if (refreshInFlight || document.visibilityState !== "visible") return;
+      refreshInFlight = true;
+      void fetchUserData(email, accessToken).finally(() => {
+        refreshInFlight = false;
+      });
+    };
+
+    window.addEventListener("focus", refreshProfile);
+    document.addEventListener("visibilitychange", refreshProfile);
+    return () => {
+      window.removeEventListener("focus", refreshProfile);
+      document.removeEventListener("visibilitychange", refreshProfile);
+    };
+  }, [fetchUserData, session?.access_token, session?.user?.email]);
 
   const signInWithGoogle = async () => {
     setIsLoading(true);
