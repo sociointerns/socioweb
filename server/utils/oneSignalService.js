@@ -14,6 +14,14 @@
  * @returns {Promise<object>} Result status and payload.
  */
 export async function sendOneSignalToEmail(email, notifPayload) {
+  const appId = process.env.ONESIGNAL_APP_ID;
+  const apiKey = process.env.ONESIGNAL_REST_API_KEY;
+
+  if (!appId || !apiKey) {
+    console.warn("[ONESIGNAL] Credentials missing. Skipping native push.");
+    return { success: false, error: "OneSignal credentials missing" };
+  }
+
   const { title, body: rawBody, actionUrl, data: extraDataInput } = notifPayload || {};
   const body = rawBody || notifPayload?.message || "";
 
@@ -21,10 +29,10 @@ export async function sendOneSignalToEmail(email, notifPayload) {
   console.log("[ONESIGNAL SEND START]");
   console.log("EMAIL:", email);
   console.log("TITLE:", title);
-  console.log("APP_ID:", process.env.ONESIGNAL_APP_ID);
+  console.log("APP_ID:", appId);
   console.log(
     "API_KEY_EXISTS:",
-    !!process.env.ONESIGNAL_REST_API_KEY
+    !!apiKey
   );
   console.log("=================================");
 
@@ -37,7 +45,7 @@ export async function sendOneSignalToEmail(email, notifPayload) {
   };
 
   const payload = {
-    app_id: process.env.ONESIGNAL_APP_ID,
+    app_id: appId,
 
     include_aliases: {
       external_id: [normalizedEmail]
@@ -66,7 +74,7 @@ export async function sendOneSignalToEmail(email, notifPayload) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": `Key ${process.env.ONESIGNAL_REST_API_KEY}`
+        "Authorization": `Key ${apiKey}`
       },
       body: JSON.stringify(payload)
     });
